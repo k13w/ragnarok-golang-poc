@@ -124,4 +124,33 @@ func TestMobAI(t *testing.T) {
 	if sess.dead || c.HP != c.MaxHP || c.Map != "arena" || c.X != 5 || c.Y != 5 || !sess.warping {
 		t.Fatalf("restart: dead %v hp %d/%d at %s %d,%d", sess.dead, c.HP, c.MaxHP, c.Map, c.X, c.Y)
 	}
+
+	// dead again: @go revives it on the new map
+	c.Map, c.X, c.Y = "arena", 20, 20
+	sess.warping = false
+	s.sessions[sess] = struct{}{}
+	s.damagePlayer(angry, sess, 100)
+	if err := s.command(sess, "@go prontera"); err != nil || c.Map != "prontera" || sess.dead || c.HP != c.MaxHP {
+		t.Fatalf("@go while dead: %v, on %s, dead %v hp %d", err, c.Map, sess.dead, c.HP)
+	}
+
+	// dead once more: "character select" saves it revived at its save point and lets it back into the char-server
+	c.Map, c.X, c.Y = "arena", 20, 20
+	sess.warping = false
+	s.sessions[sess] = struct{}{}
+	s.damagePlayer(angry, sess, 100)
+	if !sess.dead {
+		t.Fatal("not dead")
+	}
+	s.Char.Login = NewLoginServer()
+	sess.auth.Login = AuthNode{AccountID: c.AccountID, LoginID1: 7}
+	if err := s.restart(sess, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, on := s.sessions[sess]; on || sess.dead || c.HP != c.MaxHP || c.X != 5 || c.Y != 5 {
+		t.Fatalf("char select: on map %v dead %v hp %d at %d,%d", on, sess.dead, c.HP, c.X, c.Y)
+	}
+	if n, ok := s.Char.Login.TakeAuthNode(c.AccountID); !ok || n.LoginID1 != 7 {
+		t.Fatal("login IDs not handed back")
+	}
 }

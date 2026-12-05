@@ -47,7 +47,7 @@ func TestMapEnter(t *testing.T) {
 		t.Fatalf("status: % x", st[:6])
 	}
 	cs.mu.Lock()
-	want := string(statusPackets(cs.chars[cid]))
+	want := string(statusPackets(cs.chars[cid], true))
 	cs.mu.Unlock()
 	if string(st) != want {
 		t.Fatalf("status packets differ")
@@ -124,7 +124,10 @@ func TestWalkPos(t *testing.T) {
 func TestStatusPackets(t *testing.T) {
 	c := &Character{Str: 1, Agi: 1, Vit: 1, Int: 1, Dex: 1, Luk: 1, BaseLevel: 1, JobLevel: 1,
 		HP: 40, MaxHP: 40, SP: 11, MaxSP: 11, StatusPoint: 48}
-	b := statusPackets(c)
+	b := statusPackets(c, true)
+	if n := len(statusPackets(c, false)); n != len(b)-8 { // reloads skip SP_BASELEVEL
+		t.Fatalf("reload status len %d", n)
+	}
 	if len(b) != 332 || le.Uint16(b[2:]) != 48 || b[4] != 1 || b[5] != 2 {
 		t.Fatalf("zc_status: % x", b[:16])
 	}

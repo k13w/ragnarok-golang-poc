@@ -117,7 +117,7 @@ func (s *MapServer) changeJob(sess *mapSession, class uint16) (bool, error) {
 		s.Char.mu.Unlock()
 		return false, nil
 	}
-	out := append(statusPackets(c), skillListPacket(c)...)
+	out := append(statusPackets(c, false), skillListPacket(c)...)
 	look := lookChange(c.AccountID, lookBase, uint32(c.Class), 0)
 	if (c.Class == jobSummoner) != (prev == jobSummoner) { // PACKETVER >= 20151001: the head changes to or from Doram
 		look = append(look, lookChange(c.AccountID, lookHair, uint32(c.Hair), 0)...)

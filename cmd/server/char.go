@@ -82,6 +82,7 @@ type Character struct {
 type MapAuth struct {
 	AccountID, CharID, LoginID1, LoginID2 uint32
 	Sex                                   byte
+	Login                                 AuthNode // given back to the login server on return to char select
 }
 
 type CharServer struct {
@@ -501,7 +502,7 @@ func (s *CharServer) selectChar(sess *charSession, slot byte) error {
 	}
 	if c != nil {
 		s.mapAuth[c.AccountID] = MapAuth{AccountID: c.AccountID, CharID: c.ID,
-			LoginID1: sess.auth.LoginID1, LoginID2: sess.auth.LoginID2, Sex: c.Sex}
+			LoginID1: sess.auth.LoginID1, LoginID2: sess.auth.LoginID2, Sex: c.Sex, Login: sess.auth}
 	}
 	s.mu.Unlock()
 	if c == nil {

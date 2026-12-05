@@ -110,7 +110,7 @@ func TestJobCommand(t *testing.T) {
 
 	after := *c // what the client gets is computed for the new class
 	jobChange(&after, 1)
-	want := len(statusPackets(&after)) + len(skillListPacket(&after))
+	want := len(statusPackets(&after, false)) + len(skillListPacket(&after))
 	go s.command(sess, "@job Swordman")
 	b := read(t, cli, want+15)
 	if le.Uint16(b) != 0x00bd {

@@ -107,7 +107,19 @@ func (m *gameMap) randomCell() (int, int, bool) {
 			return x, y, true
 		}
 	}
-	return 0, 0, false
+	var free []point // sparse map: random tries missed, pick from every walkable cell
+	for y := range m.H {
+		for x := range m.W {
+			if m.walkable(x, y) {
+				free = append(free, point{x, y})
+			}
+		}
+	}
+	if len(free) == 0 {
+		return 0, 0, false
+	}
+	p := free[rand.IntN(len(free))]
+	return p.X, p.Y, true
 }
 
 type point struct{ X, Y int }

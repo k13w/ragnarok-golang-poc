@@ -55,6 +55,35 @@ func testMaps(t *testing.T, grids map[string][]string) map[string]*gameMap {
 	return m
 }
 
+func TestRandomCellSparse(t *testing.T) {
+	row := strings.Repeat("#", 200)
+	grid := make([]string, 200)
+	for i := range grid {
+		grid[i] = row
+	}
+	grid[150] = row[:77] + "." + row[78:] // one free cell in 40000: random tries miss, the scan finds it
+	m := testMaps(t, map[string][]string{"sparse": grid})["sparse"]
+	if x, y, ok := m.randomCell(); !ok || x != 77 || y != 150 {
+		t.Fatalf("randomCell = %d,%d,%v", x, y, ok)
+	}
+	if _, _, ok := testMaps(t, map[string][]string{"wall": {"##", "##"}})["wall"].randomCell(); ok {
+		t.Fatal("randomCell found a cell on an all-wall map")
+	}
+}
+
+func TestGoTown(t *testing.T) {
+	for in, want := range map[string]string{"0": "prontera", "1": "morocc", "morroc": "morocc", "MOROCC.gat": "morocc", "juno": "yuno", "36": "lasagna"} {
+		if got, ok := goTown([]string{"@go", in}); !ok || got.Map != want {
+			t.Errorf("goTown(%q) = %v %v, want %s", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"-1", "37", "nowhere"} {
+		if _, ok := goTown([]string{"@go", in}); ok {
+			t.Errorf("goTown(%q) found a town", in)
+		}
+	}
+}
+
 func TestFindPath(t *testing.T) {
 	m := testMaps(t, map[string][]string{"field": {
 		"..........",

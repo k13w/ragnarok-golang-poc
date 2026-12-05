@@ -96,7 +96,8 @@ const minAmotion = amotionZeroASPD - 190*10
 
 // statusPackets builds what rathena sends on map load so the status window is filled:
 // ZC_STATUS (0xbd) then ZC_PAR_CHANGE/LONGPAR/LONGLONGPAR/COUPLESTATUS updates.
-func statusPackets(c *Character) []byte {
+// firstLoad sends SP_BASELEVEL too: after the first load the client plays the level-up effect on it.
+func statusPackets(c *Character, firstLoad bool) []byte {
 	le := binary.LittleEndian
 	st := calcStatus(c)
 
@@ -113,7 +114,9 @@ func statusPackets(c *Character) []byte {
 	par(spSpeed, walkSpeed)
 	par(spASPD, int32(st.amotion))
 	out = append(out, attackRange(st.attackRange)...)
-	par(spBaseLevel, int32(c.BaseLevel))
+	if firstLoad {
+		par(spBaseLevel, int32(c.BaseLevel))
+	}
 	par(spJobLevel, int32(c.JobLevel))
 	par(spStatusPoint, int32(c.StatusPoint))
 	par(spSkillPoint, int32(c.SkillPoint))

@@ -290,25 +290,35 @@ func deathPenalty(c *Character) []byte {
 }
 
 // restart handles CZ_RESTART: type 0 is the death window's "return to save point" (pc_respawn), which brings the
-// player back with full HP and SP (pc_setrestartvalue) at its save point.
-// shortcut: type 1 (back to character select) is not handled yet.
+// player back with full HP and SP (pc_setrestartvalue) at its save point. Type 1 is "character select"
+// (chrif_charselectreq, clif_charselectok): the char leaves the map and is saved like map_quit, the login IDs
+// become valid again for CH_ENTER, and ZC_RESTART_ACK tells the client to reconnect to the char-server.
+// shortcut: no prevent_logout delay after combat.
 func (s *MapServer) restart(sess *mapSession, typ byte) error {
+	if typ == 1 {
+		s.leave(sess)
+		s.quit(sess)
+		s.mu.Lock()
+		sess.warping = true // off the map: ignore its packets until the client hangs up
+		s.mu.Unlock()
+		s.Char.Login.PutAuthNode(sess.auth.Login)
+		// ZC_RESTART_ACK: ok. The client closes the connection itself; closing it here first shows "disconnected".
+		_, err := sess.conn.Write([]byte{0xb3, 0x00, 1})
+		return err
+	}
 	if typ != 0 {
 		return nil
 	}
 	s.mu.Lock()
 	dead := sess.dead
-	sess.dead = false
 	s.mu.Unlock()
 	if !dead {
 		return nil
 	}
 	s.Char.mu.Lock()
-	c := sess.char
-	c.HP, c.SP = c.MaxHP, max(c.SP, c.MaxSP)
-	save := savePoint(c)
+	save := savePoint(sess.char)
 	s.Char.mu.Unlock()
-	return s.changeMap(sess, save.Map, save.X, save.Y)
+	return s.changeMap(sess, save.Map, save.X, save.Y) // revives
 }
 
 // savePoint is where c returns to after dying: its save point, or the start point if it has none.

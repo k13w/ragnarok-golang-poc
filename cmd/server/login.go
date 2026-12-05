@@ -106,6 +106,14 @@ func (s *LoginServer) TakeAuthNode(accountID uint32) (AuthNode, bool) {
 	return n, ok
 }
 
+// PutAuthNode makes n pending again, so the client can re-enter the char-server with the same login IDs
+// (char select from the map-server).
+func (s *LoginServer) PutAuthNode(n AuthNode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auth[n.AccountID] = n
+}
+
 func (s *LoginServer) Serve(l net.Listener) error {
 	for {
 		c, err := l.Accept()

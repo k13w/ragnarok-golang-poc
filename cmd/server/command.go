@@ -38,7 +38,7 @@ func playerChat(msg string) []byte {
 	return b
 }
 
-const commandHelp = "Commands: @warp <map> [x y], @item <id or AegisName> [amount], @damage [n], @heal [n], @levelup [n], @exp <base> [job], @useskill <skill> [level], @job <id or name>"
+const commandHelp = "Commands: @warp <map> [x y], @go <town or number>, @item <id or AegisName> [amount], @damage [n], @heal [n], @levelup [n], @exp <base> [job], @useskill <skill> [level], @job <id or name>"
 
 // useSkillCommand is like rathena's @useskill: sess uses a skill at the level given, learned or not, on itself
 // (self skills) or on the nearest monster. Tests skills a class cannot learn yet.
@@ -130,7 +130,15 @@ func (s *MapServer) command(sess *mapSession, line string) error {
 		}
 		return def
 	}
-	if f[0] == "@warp" || f[0] == "@go" { // changeMap takes the locks itself
+	if f[0] == "@go" { // changeMap takes the locks itself
+		t, ok := goTown(f)
+		if !ok {
+			_, err := sess.conn.Write(goHelp())
+			return err
+		}
+		return s.changeMap(sess, t.Map, t.X, t.Y)
+	}
+	if f[0] == "@warp" {
 		if len(f) < 2 {
 			_, err := sess.conn.Write(playerChat("Usage: @warp <map> [x y], e.g. @warp prontera 156 191"))
 			return err
@@ -140,7 +148,16 @@ func (s *MapServer) command(sess *mapSession, line string) error {
 			_, err := sess.conn.Write(playerChat(fmt.Sprintf("Map %q not found.", name)))
 			return err
 		}
-		return s.changeMap(sess, name, arg(2, 0), arg(3, 0))
+		x, y := arg(2, -1), arg(3, -1)                  // -1 is never walkable, so changeMap picks a random cell
+		if lookupMap(name) == nil && (x < 0 || y < 0) { // no map cache: no cells to pick from
+			t, ok := goTown([]string{"@go", name})
+			if !ok {
+				_, err := sess.conn.Write(playerChat("No map cache loaded (start with -rathena), give x y: @warp " + name + " <x> <y>"))
+				return err
+			}
+			x, y = t.X, t.Y
+		}
+		return s.changeMap(sess, name, x, y)
 	}
 	if f[0] == "@useskill" { // takes the locks itself
 		_, err := sess.conn.Write(playerChat(s.useSkillCommand(sess, f, arg(2, 1))))
@@ -226,4 +243,59 @@ func (s *MapServer) command(sess *mapSession, line string) error {
 	s.Char.mu.Unlock()
 	_, err := sess.conn.Write(append(out, playerChat(reply)...))
 	return err
+}
+
+type town struct {
+	Name, Map string
+	X, Y      int
+}
+
+// goTowns is rathena's @go list (atcommand.cpp, pre-renewal Izlude), indexed by @go number.
+var goTowns = []town{
+	{"prontera", "prontera", 156, 191}, {"morroc", "morocc", 156, 93}, {"geffen", "geffen", 119, 59},
+	{"payon", "payon", 162, 233}, {"alberta", "alberta", 192, 147}, {"izlude", "izlude", 128, 114},
+	{"aldebaran", "aldebaran", 140, 131}, {"lutie", "xmas", 147, 134}, {"comodo", "comodo", 209, 143},
+	{"juno", "yuno", 157, 51}, {"amatsu", "amatsu", 198, 84}, {"kunlun", "gonryun", 160, 120},
+	{"umbala", "umbala", 89, 157}, {"niflheim", "niflheim", 21, 153}, {"luoyang", "louyang", 217, 40},
+	{"training", "new_1-1", 53, 111}, {"prison", "sec_pri", 23, 61}, {"jawaii", "jawaii", 249, 127},
+	{"ayothaya", "ayothaya", 151, 117}, {"einbroch", "einbroch", 64, 200}, {"lighthalzen", "lighthalzen", 158, 92},
+	{"einbech", "einbech", 70, 95}, {"hugel", "hugel", 96, 145}, {"rachel", "rachel", 130, 110},
+	{"veins", "veins", 216, 123}, {"moscovia", "moscovia", 223, 184}, {"midcamp", "mid_camp", 180, 240},
+	{"manuk", "manuk", 282, 138}, {"splendide", "splendide", 197, 176}, {"brasilis", "brasilis", 182, 239},
+	{"dicastes", "dicastes01", 198, 187}, {"mora", "mora", 44, 151}, {"dewata", "dewata", 200, 180},
+	{"malangdo", "malangdo", 140, 114}, {"malaya", "malaya", 242, 211}, {"eclage", "eclage", 110, 39},
+	{"lasagna", "lasagna", 193, 182},
+}
+
+// goTown finds f[1] in goTowns by number, town name or map name.
+func goTown(f []string) (town, bool) {
+	if len(f) < 2 {
+		return town{}, false
+	}
+	if n, err := strconv.Atoi(f[1]); err == nil {
+		if n >= 0 && n < len(goTowns) {
+			return goTowns[n], true
+		}
+		return town{}, false
+	}
+	name := strings.ToLower(strings.TrimSuffix(f[1], ".gat"))
+	for _, t := range goTowns {
+		if name == t.Name || name == t.Map {
+			return t, true
+		}
+	}
+	return town{}, false
+}
+
+// goHelp lists the towns, 10 per chat line so the client does not cut the line.
+func goHelp() []byte {
+	out := playerChat("Usage: @go <town or number>")
+	for i := 0; i < len(goTowns); i += 10 {
+		var b strings.Builder
+		for j, t := range goTowns[i:min(i+10, len(goTowns))] {
+			fmt.Fprintf(&b, "%d=%s ", i+j, t.Name)
+		}
+		out = append(out, playerChat(b.String())...)
+	}
+	return out
 }

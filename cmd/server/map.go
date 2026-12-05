@@ -95,21 +95,9 @@ func (s *MapServer) handle(c net.Conn) {
 	sess := &mapSession{conn: c}
 	defer s.leave(sess)
 	defer func() { // runs before leave: save progress on logout, like rathena's map_quit
-		if sess.char == nil {
-			return
+		if sess.char != nil {
+			s.quit(sess)
 		}
-		s.mu.Lock()
-		dead := sess.dead
-		s.mu.Unlock()
-		if dead { // map_quit: a dead char is saved revived at its save point (pc_setrestartvalue, pc_setpos)
-			s.Char.mu.Lock()
-			c := sess.char
-			c.HP, c.SP = c.MaxHP, max(c.SP, c.MaxSP)
-			save := savePoint(c)
-			c.Map, c.X, c.Y = save.Map, save.X, save.Y
-			s.Char.mu.Unlock()
-		}
-		s.Char.SaveChar(sess.char)
 	}()
 	for {
 		pkt, err := readPacket(r, mapPacketLen)
@@ -133,12 +121,31 @@ func (s *MapServer) handle(c net.Conn) {
 	}
 }
 
+// quit saves sess's char like map_quit: a dead char is saved revived at its save point (pc_setrestartvalue, pc_setpos).
+func (s *MapServer) quit(sess *mapSession) {
+	s.mu.Lock()
+	dead := sess.dead
+	sess.dead = false
+	s.mu.Unlock()
+	if dead {
+		s.Char.mu.Lock()
+		c := sess.char
+		c.HP, c.SP = c.MaxHP, max(c.SP, c.MaxSP)
+		save := savePoint(c)
+		c.Map, c.X, c.Y = save.Map, save.X, save.Y
+		s.Char.mu.Unlock()
+	}
+	s.Char.SaveChar(sess.char)
+}
+
 type mapSession struct {
 	conn net.Conn
 	char *Character
+	auth MapAuth // from char select, kept to return there
 	walker
 	walkID  int  // bumped by each walk and map change, so stale warp timers do nothing
 	warping bool // between a map change and the client's CZ_NOTIFY_ACTORINIT
+	loaded  bool // the client finished its first map load
 	dead    bool // HP reached 0; waiting for CZ_RESTART
 	regenState
 	seen map[uint32]bool // monsters the client has been shown on this map
@@ -231,11 +238,11 @@ func (s *MapServer) dispatch(sess *mapSession, p []byte) error {
 		if cmd != 0x0436 {
 			return fmt.Errorf("packet 0x%04x before CZ_ENTER2", cmd)
 		}
-		char, err := s.enter(sess.conn, p)
+		char, auth, err := s.enter(sess.conn, p)
 		if err != nil {
 			return err
 		}
-		sess.char = char
+		sess.char, sess.auth = char, auth
 		s.mu.Lock()
 		sess.stand(char.X, char.Y)
 		s.mu.Unlock()
@@ -246,9 +253,11 @@ func (s *MapServer) dispatch(sess *mapSession, p []byte) error {
 		log.Printf("map: %q loaded %s", sess.char.Name, sess.char.Map)
 		s.mu.Lock()
 		sess.warping = false
+		firstLoad := !sess.loaded
+		sess.loaded = true
 		s.mu.Unlock()
 		s.Char.mu.Lock()
-		out := append(statusPackets(sess.char), inventoryPackets(sess.char)...)
+		out := append(statusPackets(sess.char, firstLoad), inventoryPackets(sess.char)...)
 		out = append(out, skillListPacket(sess.char)...)
 		out = append(out, warpUnits(sess.char.Map)...)
 		s.Char.mu.Unlock()
@@ -358,6 +367,7 @@ func (s *MapServer) warpTouched(sess *mapSession, walkID int, w warpNPC) {
 // changeMap is pc_setpos for a map on this server: the char vanishes from its map and the client is told to
 // load the new one with ZC_NPCACK_MAPMOVE; it rejoins when it sends CZ_NOTIFY_ACTORINIT.
 // A cell that is not walkable (or 0,0) is replaced by a random one, like pc_setpos.
+// A dead char arrives alive with full HP and SP (pc_setrestartvalue), so @go and @warp also revive.
 func (s *MapServer) changeMap(sess *mapSession, mapName string, x, y int) error {
 	mapName = strings.TrimSuffix(mapName, ".gat")
 	m := lookupMap(mapName)
@@ -380,16 +390,27 @@ func (s *MapServer) changeMap(sess *mapSession, mapName string, x, y int) error 
 	s.castCancel(sess, false) // unit_remove_map: no one on the old map needs to see it
 	sess.step = nil
 	s.Char.mu.Lock() // order s.mu -> Char.mu, as in idleUnit; Map is read under either
+	var out []byte
+	if sess.dead {
+		sess.dead = false
+		c := sess.char
+		c.HP, c.SP = c.MaxHP, max(c.SP, c.MaxSP)
+		// ZC_RESURRECTION (clif_resurrection, as @alive): the client still thinks its char is dead unless told
+		// it stood up, and lags on the new map after @go or @warp (harmless after "return to save point").
+		out = binary.LittleEndian.AppendUint16(out, 0x0148)
+		out = binary.LittleEndian.AppendUint32(out, sess.char.AccountID)
+		out = binary.LittleEndian.AppendUint16(out, 1)
+	}
 	sess.char.Map, sess.char.X, sess.char.Y = mapName, x, y
 	s.Char.mu.Unlock()
 	s.mu.Unlock()
 
-	out := make([]byte, 22)
-	binary.LittleEndian.PutUint16(out, 0x0091)
-	copy(out[2:17], mapName+".gat") // MAP_NAME_LENGTH_EXT 16, keep a NUL
-	binary.LittleEndian.PutUint16(out[18:], uint16(x))
-	binary.LittleEndian.PutUint16(out[20:], uint16(y))
-	_, err := sess.conn.Write(out)
+	move := make([]byte, 22)
+	binary.LittleEndian.PutUint16(move, 0x0091)
+	copy(move[2:17], mapName+".gat") // MAP_NAME_LENGTH_EXT 16, keep a NUL
+	binary.LittleEndian.PutUint16(move[18:], uint16(x))
+	binary.LittleEndian.PutUint16(move[20:], uint16(y))
+	_, err := sess.conn.Write(append(out, move...))
 	return err
 }
 
@@ -514,13 +535,13 @@ func encodeMove(x0, y0, x1, y1 int) []byte {
 }
 
 // enter verifies the client against the auth left by char select and sends the spawn point.
-func (s *MapServer) enter(c net.Conn, p []byte) (*Character, error) {
+func (s *MapServer) enter(c net.Conn, p []byte) (*Character, MapAuth, error) {
 	le := binary.LittleEndian
 	aid, cid, loginID1, sex := le.Uint32(p[2:]), le.Uint32(p[6:]), le.Uint32(p[10:]), p[22]
 	a, ok := s.Char.TakeMapAuth(aid)
 	if !ok || a.CharID != cid || a.LoginID1 != loginID1 || a.Sex != sex {
 		c.Write([]byte{0x74, 0x00, 1}) // ZC_REFUSE_ENTER: ID mismatch
-		return nil, fmt.Errorf("auth failed for aid %d cid %d", aid, cid)
+		return nil, a, fmt.Errorf("auth failed for aid %d cid %d", aid, cid)
 	}
 	s.Char.mu.Lock()
 	char := s.Char.chars[cid]
@@ -541,7 +562,7 @@ func (s *MapServer) enter(c net.Conn, p []byte) (*Character, error) {
 	s.Char.mu.Unlock()
 	if char == nil {
 		c.Write([]byte{0x74, 0x00, 1})
-		return nil, fmt.Errorf("char %d gone", cid)
+		return nil, a, fmt.Errorf("char %d gone", cid)
 	}
 
 	aidPkt := make([]byte, 6) // ZC_AID
@@ -557,7 +578,7 @@ func (s *MapServer) enter(c net.Conn, p []byte) (*Character, error) {
 
 	log.Printf("map: %q entering %s (%d,%d)", char.Name, char.Map, char.X, char.Y)
 	_, err := c.Write(append(aidPkt, accept...))
-	return char, err
+	return char, a, err
 }
 
 // encodePosDir packs x, y (10 bits each) and dir (4 bits) like rathena WBUFPOS.
